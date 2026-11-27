@@ -1,4 +1,4 @@
-﻿import 'dotenv/config';
+import './env.js';
 import http from 'node:http';
 import express from 'express';
 import mongoose from 'mongoose';
@@ -6,7 +6,12 @@ import cors from 'cors';
 import multer from 'multer';
 import Product from './models/Product.js';
 import Order from './models/Order.js';
-import { isR2Configured, uploadToR2 } from './storage.js';
+import {
+  checkR2Connectivity,
+  getR2EnvironmentDiagnostics,
+  isR2Configured,
+  uploadToR2,
+} from './storage.js';
 import { registerRoutes } from './routes.js';
 import { requireAdmin } from './auth.js';
 import { createOrderChatToken, hashOrderChatToken, normalizeOrderChatMessage } from './orderChat.js';
@@ -41,14 +46,20 @@ const httpServer = http.createServer(app);
 const io = createOrderChatSocket(httpServer, { origin: allowedOrigins, methods: ['GET', 'POST'], credentials: true });
 app.set('io', io);
 
-app.get('/api/health', (_req, res) => {
+app.get('/api/health', async (_req, res) => {
   const mongoDb = mongoose.connection.readyState === 1;
-  const r2 = isR2Configured();
-  const healthy = mongoDb && (!isProduction || r2);
+  const r2 = await checkR2Connectivity();
+  const healthy = mongoDb && (!isProduction || r2.status === 'connected');
   res.status(healthy ? 200 : 503).json({
     status: healthy ? 'ok' : 'degraded',
     mongoDb,
-    r2,
+    r2: r2.status === 'connected',
+    r2Status: r2.status,
+    r2Configured: r2.configured,
+    r2MissingVariables: r2.missingVariables,
+    r2InvalidVariables: r2.invalidVariables,
+    ...(r2.errorCode ? { r2ErrorCode: r2.errorCode } : {}),
+    ...(r2.httpStatusCode ? { r2HttpStatusCode: r2.httpStatusCode } : {}),
     realtime: true,
   });
 });
@@ -217,30 +228,36 @@ app.use((error, _req, res, _next) => {
 const port = Number(process.env.PORT || 3001);
 
 function validateProductionEnvironment() {
-  if (!isProduction) return;
+  if (!isProduction) return [];
 
   const required = [
     'MONGODB_URI', 'R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY',
     'R2_BUCKET_NAME', 'R2_PUBLIC_URL', 'ADMIN_USERNAME', 'ADMIN_PASSWORD', 'JWT_SECRET', 'CORS_ORIGIN',
   ];
   const missing = required.filter((key) => !process.env[key]?.trim());
-  if (missing.length) throw new Error(`Missing production environment variables: ${missing.join(', ')}`);
-  if (process.env.JWT_SECRET.length < 32) throw new Error('JWT_SECRET must be at least 32 characters in production');
-  if (process.env.ADMIN_PASSWORD.length < 12 || process.env.ADMIN_PASSWORD === 'change-this-password') {
-    throw new Error('ADMIN_PASSWORD must be a unique value of at least 12 characters in production');
+  const invalid = [];
+  if (process.env.JWT_SECRET && process.env.JWT_SECRET.length < 32) invalid.push('JWT_SECRET');
+  if (process.env.ADMIN_PASSWORD
+    && (process.env.ADMIN_PASSWORD.length < 12 || process.env.ADMIN_PASSWORD === 'change-this-password')) {
+    invalid.push('ADMIN_PASSWORD');
   }
-  if (['MONGODB_URI', 'R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET_NAME', 'R2_PUBLIC_URL']
-    .some((key) => /<[^>]+>/.test(process.env[key]))) {
-    throw new Error('Production environment variables must not contain example placeholders');
+  if (required.some((key) => process.env[key] && /<[^>]+>/.test(process.env[key]))) {
+    invalid.push(...required.filter((key) => process.env[key] && /<[^>]+>/.test(process.env[key])));
   }
+  return [...new Set([...missing, ...invalid])];
 }
 
 async function start() {
-  validateProductionEnvironment();
+  const environmentIssues = validateProductionEnvironment();
+  if (environmentIssues.length) {
+    console.error(`Production environment is missing or invalid: ${environmentIssues.join(', ')}`);
+  }
+  console.info('[R2] Environment variable presence:', JSON.stringify(getR2EnvironmentDiagnostics()));
+
+  httpServer.listen(port, '0.0.0.0', () => console.log(`API server listening on port ${port}`));
 
   if (!process.env.MONGODB_URI) {
     console.warn('MongoDB Atlas is not configured. The site is running with demo product data.');
-    httpServer.listen(port, '0.0.0.0', () => console.log(`API server listening on port ${port}`));
     return;
   }
 
@@ -249,8 +266,6 @@ async function start() {
     console.log('Connected to MongoDB Atlas');
   } catch (error) {
     console.error('MongoDB connection failed:', error.name);
-    if (isProduction) throw error;
-    httpServer.listen(port, '0.0.0.0', () => console.log(`API server listening on port ${port}`));
     return;
   }
 
@@ -275,7 +290,6 @@ async function start() {
     }
   }
 
-  httpServer.listen(port, '0.0.0.0', () => console.log(`API server listening on port ${port}`));
 }
 
 registerRoutes(app);
