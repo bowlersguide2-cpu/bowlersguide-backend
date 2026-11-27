@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 
 const siteSettingsSchema = new mongoose.Schema({
   key: { type: String, default: 'main', unique: true },
-  storeName: { type: String, default: 'BOWLERX' },
+  storeName: { type: String, default: 'Bowlers Guide' },
   phone: { type: String, default: '' },
   email: { type: String, default: '' },
   address: { type: String, default: '' },

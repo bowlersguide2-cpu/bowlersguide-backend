@@ -130,13 +130,13 @@ export function registerRoutes(app) {
     try {
       const homepage = await Homepage.findOne({ key: 'main' }).lean();
       const [newArrivals, featured, bestSellers, accessories, balls, shoes, bags, brands, categories] = await Promise.all([
-        Product.find({ published: true, newArrival: true, $or: [{ newArrivalUntil: null }, { newArrivalUntil: { $gt: new Date() } }] }).sort({ displayOrder: 1 }).limit(12).lean(),
-        Product.find({ published: true, featured: true }).sort({ displayOrder: 1 }).limit(12).lean(),
-        Product.find({ published: true, bestSeller: true }).sort({ displayOrder: 1 }).limit(12).lean(),
-        Product.find({ published: true, $or: [{ categoryName: 'Accessories' }, { subcategoryName: /Shoes|Bags|Cleaner|Towel|Grip|Tape|Insert|Wrist/i }] }).sort({ displayOrder: 1 }).limit(12).lean(),
-        Product.find({ published: true, $or: [{ categoryName: 'Bowling Balls' }, { subcategoryName: /ball/i }] }).sort({ displayOrder: 1 }).limit(12).lean(),
-        Product.find({ published: true, $or: [{ subcategoryName: /shoe/i }, { categoryName: /shoe/i }] }).sort({ displayOrder: 1 }).limit(12).lean(),
-        Product.find({ published: true, $or: [{ subcategoryName: /bag/i }, { categoryName: /bag/i }] }).sort({ displayOrder: 1 }).limit(12).lean(),
+        Product.find({ published: true, newArrival: true, $or: [{ newArrivalUntil: null }, { newArrivalUntil: { $gt: new Date() } }] }).sort({ displayOrder: 1 }).lean(),
+        Product.find({ published: true, featured: true }).sort({ displayOrder: 1 }).lean(),
+        Product.find({ published: true, bestSeller: true }).sort({ displayOrder: 1 }).lean(),
+        Product.find({ published: true, $or: [{ categoryName: 'Accessories' }, { subcategoryName: /Shoes|Bags|Cleaner|Towel|Grip|Tape|Insert|Wrist/i }] }).sort({ displayOrder: 1 }).lean(),
+        Product.find({ published: true, $or: [{ categoryName: 'Bowling Balls' }, { subcategoryName: /ball/i }] }).sort({ displayOrder: 1 }).lean(),
+        Product.find({ published: true, $or: [{ subcategoryName: /shoe/i }, { categoryName: /shoe/i }] }).sort({ displayOrder: 1 }).lean(),
+        Product.find({ published: true, $or: [{ subcategoryName: /bag/i }, { categoryName: /bag/i }] }).sort({ displayOrder: 1 }).lean(),
         Brand.find({ active: true }).sort({ sortOrder: 1, name: 1 }).lean(),
         Category.find({ active: true }).sort({ sortOrder: 1, name: 1 }).lean(),
       ]);
