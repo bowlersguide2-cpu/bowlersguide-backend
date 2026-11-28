@@ -75,6 +75,8 @@ const orderUpdateSchema = z.object({
 const reviewInputSchema = z.object({
   clientName: z.string().trim().min(1).max(100),
   text: z.string().trim().min(1).max(2000),
+  rating: z.coerce.number().int().min(1).max(5).default(5),
+  avatarStyle: z.enum(['male', 'female', 'neutral']).default('neutral'),
   active: z.boolean().optional(),
   sortOrder: z.coerce.number().int().min(0).optional(),
 }).strict();

@@ -129,7 +129,7 @@ test('admin reviews require a client name and public feed returns attributed act
       lean: async () => {
         assert.deepEqual(filter, { active: true });
         assert.deepEqual(sort, { sortOrder: 1, createdAt: -1 });
-        return [{ clientName: 'Jamie Customer', text: 'Helpful staff and great service.', active: true }];
+        return [{ clientName: 'Jamie Customer', text: 'Helpful staff and great service.', rating: 4, avatarStyle: 'female', active: true }];
       },
     }),
   });
@@ -146,12 +146,14 @@ test('admin reviews require a client name and public feed returns attributed act
     const createResponse = await fetch(`${baseUrl}/api/admin/reviews`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ clientName: 'Jamie Customer', text: 'Helpful staff and great service.' }),
+      body: JSON.stringify({ clientName: 'Jamie Customer', text: 'Helpful staff and great service.', rating: 4, avatarStyle: 'female' }),
     });
     assert.equal(createResponse.status, 201);
     const created = await createResponse.json();
     assert.equal(created.clientName, 'Jamie Customer');
     assert.equal(created.text, 'Helpful staff and great service.');
+    assert.equal(created.rating, 4);
+    assert.equal(created.avatarStyle, 'female');
 
     const invalidResponse = await fetch(`${baseUrl}/api/admin/reviews`, {
       method: 'POST',
@@ -160,19 +162,29 @@ test('admin reviews require a client name and public feed returns attributed act
     });
     assert.equal(invalidResponse.status, 400);
 
+    const invalidRatingResponse = await fetch(`${baseUrl}/api/admin/reviews`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clientName: 'Jamie Customer', text: 'Invalid rating.', rating: 6 }),
+    });
+    assert.equal(invalidRatingResponse.status, 400);
+
     const publicResponse = await fetch(`${baseUrl}/api/public/reviews`);
     assert.equal(publicResponse.status, 200);
     assert.deepEqual(await publicResponse.json(), [
-      { clientName: 'Jamie Customer', text: 'Helpful staff and great service.', active: true },
+      { clientName: 'Jamie Customer', text: 'Helpful staff and great service.', rating: 4, avatarStyle: 'female', active: true },
     ]);
 
     const updateResponse = await fetch(`${baseUrl}/api/admin/reviews/${reviewId}`, {
       method: 'PUT',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ clientName: 'Jamie C.', text: 'Updated review text.', active: false, sortOrder: 1 }),
+      body: JSON.stringify({ clientName: 'Jamie C.', text: 'Updated review text.', rating: 3, avatarStyle: 'male', active: false, sortOrder: 1 }),
     });
     assert.equal(updateResponse.status, 200);
-    assert.equal((await updateResponse.json()).clientName, 'Jamie C.');
+    const updated = await updateResponse.json();
+    assert.equal(updated.clientName, 'Jamie C.');
+    assert.equal(updated.rating, 3);
+    assert.equal(updated.avatarStyle, 'male');
 
     const deleteResponse = await fetch(`${baseUrl}/api/admin/reviews/${reviewId}`, {
       method: 'DELETE',
