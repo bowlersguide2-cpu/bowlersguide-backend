@@ -165,6 +165,12 @@ export function registerRoutes(app) {
   });
 
   app.use('/api/admin', requireAdmin);
+  app.use('/api/admin', (_req, res, next) => {
+    if (mongoose.connection.readyState !== 1) {
+      return res.status(503).json({ error: 'MongoDB is not connected' });
+    }
+    next();
+  });
 
   app.get('/api/admin/dashboard', async (_req, res, next) => {
     try {
@@ -282,7 +288,7 @@ export function registerRoutes(app) {
     } catch (error) { next(error); }
   });
 
-  app.patch('/api/admin/products/:id/status', async req => {
+  app.patch('/api/admin/products/:id/status', async (req, res, next) => {
     try {
       const product = await Product.findByIdAndUpdate(req.params.id, normalizeBody(req.body), { new: true, runValidators: true });
       if (!product) return res.status(404).json({ error: 'Product not found' });
