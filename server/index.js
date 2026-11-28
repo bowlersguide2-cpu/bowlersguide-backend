@@ -53,6 +53,33 @@ function safeMongoErrorName(error) {
     .slice(0, 80) || 'MongoConnectionError';
 }
 
+function getMongoConnectionError(error) {
+  const name = safeMongoErrorName(error);
+  const code = Number.isInteger(error?.code) ? error.code : undefined;
+  const codeName = error?.codeName
+    ? String(error.codeName).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80)
+    : undefined;
+  const details = `${name} ${codeName || ''} ${error?.message || ''}`.toLowerCase();
+  const type = code === 18 || /authenticationfailed|authentication failed|auth failed/.test(details)
+    ? 'authentication_failed'
+    : code === 13 || /unauthorized|not authorized/.test(details)
+      ? 'authorization_failed'
+      : /mongoparseerror|invalid connection string|malformed uri/.test(details)
+        ? 'invalid_uri'
+        : /timeout|timed out|server selection/.test(details)
+          ? 'connection_timeout'
+          : /\b(econnrefused|enotfound|ehostunreach|enetunreach|etimedout)\b/.test(details)
+            ? 'network_error'
+            : 'connection_failed';
+
+  return {
+    type,
+    name,
+    ...(code !== undefined ? { code } : {}),
+    ...(codeName ? { codeName } : {}),
+  };
+}
+
 function getMongoHealth() {
   const uriConfigured = Boolean(process.env.MONGODB_URI?.trim());
   const readyState = mongoose.connection.readyState;
@@ -70,7 +97,12 @@ function getMongoHealth() {
     mongoDb: mongoStatus === 'connected',
     mongoStatus,
     mongoUriConfigured: uriConfigured,
-    ...(lastMongoConnectionError ? { mongoErrorName: lastMongoConnectionError } : {}),
+    ...(lastMongoConnectionError ? {
+      mongoErrorType: lastMongoConnectionError.type,
+      mongoErrorName: lastMongoConnectionError.name,
+      ...(lastMongoConnectionError.code !== undefined ? { mongoErrorCode: lastMongoConnectionError.code } : {}),
+      ...(lastMongoConnectionError.codeName ? { mongoErrorCodeName: lastMongoConnectionError.codeName } : {}),
+    } : {}),
   };
 }
 
@@ -301,8 +333,12 @@ async function start() {
   try {
     await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 10000 });
   } catch (error) {
-    lastMongoConnectionError = safeMongoErrorName(error);
-    console.error(`[MongoDB] Initial connection failed (${lastMongoConnectionError}); check the Atlas URI and network access.`);
+    lastMongoConnectionError = getMongoConnectionError(error);
+    console.error(
+      `[MongoDB] Initial connection failed: type=${lastMongoConnectionError.type}, name=${lastMongoConnectionError.name}`
+      + `${lastMongoConnectionError.codeName ? `, codeName=${lastMongoConnectionError.codeName}` : ''}`
+      + `${lastMongoConnectionError.code !== undefined ? `, code=${lastMongoConnectionError.code}` : ''}`,
+    );
     return;
   }
 
