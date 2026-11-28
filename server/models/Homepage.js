@@ -4,6 +4,7 @@ const sectionSchema = new mongoose.Schema({
   key: { type: String, required: true, unique: true },
   title: { type: String, default: '' },
   subtitle: { type: String, default: '' },
+  content: { type: String, default: '' },
   enabled: { type: Boolean, default: true },
   sortOrder: { type: Number, default: 0 },
   buttonText: { type: String, default: '' },

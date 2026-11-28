@@ -7,6 +7,7 @@ import Customer from './models/Customer.js';
 import Homepage from './models/Homepage.js';
 import Product from './models/Product.js';
 import Order from './models/Order.js';
+import Review from './models/Review.js';
 import SiteSettings from './models/SiteSettings.js';
 import Visit from './models/Visit.js';
 import { requireAdmin } from './auth.js';
@@ -52,6 +53,31 @@ const productUpdateSchema = z.object({
   displayOrder: z.coerce.number().optional(),
   newArrivalUntil: z.coerce.date().nullable().optional(),
 });
+
+const orderUpdateSchema = z.object({
+  customer: z.string().trim().min(1).max(200).optional(),
+  email: z.union([z.string().trim().email(), z.literal('')]).optional(),
+  phone: z.string().trim().max(60).optional(),
+  status: z.enum(['Processing', 'Shipped', 'Delivered', 'Cancelled']).optional(),
+  shippingAddress: z.object({
+    firstName: z.string().trim().max(100).optional(),
+    lastName: z.string().trim().max(100).optional(),
+    company: z.string().trim().max(160).optional(),
+    address: z.string().trim().max(200).optional(),
+    apartment: z.string().trim().max(160).optional(),
+    city: z.string().trim().max(100).optional(),
+    state: z.string().trim().max(100).optional(),
+    zip: z.string().trim().max(32).optional(),
+    country: z.string().trim().max(100).optional(),
+  }).strict().optional(),
+}).strict();
+
+const reviewInputSchema = z.object({
+  clientName: z.string().trim().min(1).max(100),
+  text: z.string().trim().min(1).max(2000),
+  active: z.boolean().optional(),
+  sortOrder: z.coerce.number().int().min(0).optional(),
+}).strict();
 
 function normalizeBody(body = {}) {
   const data = { ...body };
@@ -151,6 +177,12 @@ export function registerRoutes(app) {
     try {
       const settings = await SiteSettings.findOne({ key: 'main' }).select('phone email address').lean();
       res.json({ phone: settings?.phone || '', email: settings?.email || '', address: settings?.address || '' });
+    } catch (error) { next(error); }
+  });
+  app.get('/api/public/reviews', async (_req, res, next) => {
+    try {
+      const reviews = await Review.find({ active: true }).sort({ sortOrder: 1, createdAt: -1 }).lean();
+      res.json(reviews);
     } catch (error) { next(error); }
   });
   app.get('/api/categories/public', async (_req, res, next) => {
@@ -395,6 +427,71 @@ export function registerRoutes(app) {
       const order = await Order.findByIdAndUpdate(req.params.id, { status: req.body.status }, { new: true, runValidators: true });
       if (!order) return res.status(404).json({ error: 'Order not found' });
       res.json(order);
+    } catch (error) { next(error); }
+  });
+  app.put('/api/admin/orders/:id', async (req, res, next) => {
+    try {
+      if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Order not found' });
+      const parsed = orderUpdateSchema.safeParse(req.body || {});
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid order update' });
+      if (!Object.keys(parsed.data).length) return res.status(400).json({ error: 'Provide at least one editable order field' });
+      const order = await Order.findByIdAndUpdate(req.params.id, { $set: parsed.data }, { new: true, runValidators: true });
+      if (!order) return res.status(404).json({ error: 'Order not found' });
+      res.json(order);
+    } catch (error) { next(error); }
+  });
+  app.delete('/api/admin/orders/:id', async (req, res, next) => {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Order not found' });
+    let session;
+    try {
+      session = await mongoose.startSession();
+      let deleted = false;
+      await session.withTransaction(async () => {
+        const order = await Order.findById(req.params.id).session(session);
+        if (!order) return;
+        const conversation = await Conversation.findOne({ orderId: order._id }).session(session).select('_id');
+        if (conversation) {
+          await Message.deleteMany({ conversationId: conversation._id }, { session });
+          await Conversation.deleteOne({ _id: conversation._id }, { session });
+        }
+        await Order.deleteOne({ _id: order._id }, { session });
+        deleted = true;
+      });
+      if (!deleted) return res.status(404).json({ error: 'Order not found' });
+      res.status(204).end();
+    } catch (error) {
+      next(error);
+    } finally {
+      if (session) await session.endSession();
+    }
+  });
+
+  app.get('/api/admin/reviews', async (_req, res, next) => {
+    try { res.json(await Review.find().sort({ sortOrder: 1, createdAt: -1 }).lean()); } catch (error) { next(error); }
+  });
+  app.post('/api/admin/reviews', async (req, res, next) => {
+    try {
+      const parsed = reviewInputSchema.safeParse(req.body || {});
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid review data' });
+      res.status(201).json(await Review.create(parsed.data));
+    } catch (error) { next(error); }
+  });
+  app.put('/api/admin/reviews/:id', async (req, res, next) => {
+    try {
+      if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Review not found' });
+      const parsed = reviewInputSchema.safeParse(req.body || {});
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid review data' });
+      const review = await Review.findByIdAndUpdate(req.params.id, parsed.data, { new: true, runValidators: true });
+      if (!review) return res.status(404).json({ error: 'Review not found' });
+      res.json(review);
+    } catch (error) { next(error); }
+  });
+  app.delete('/api/admin/reviews/:id', async (req, res, next) => {
+    try {
+      if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Review not found' });
+      const review = await Review.findByIdAndDelete(req.params.id);
+      if (!review) return res.status(404).json({ error: 'Review not found' });
+      res.status(204).end();
     } catch (error) { next(error); }
   });
 
