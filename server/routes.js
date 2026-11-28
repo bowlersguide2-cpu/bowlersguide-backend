@@ -80,6 +80,18 @@ const reviewInputSchema = z.object({
   active: z.boolean().optional(),
   sortOrder: z.coerce.number().int().min(0).optional(),
 }).strict();
+const publicReviewInputSchema = z.object({
+  clientName: z.string().trim().min(1).max(100),
+  text: z.string().trim().min(1).max(2000),
+  rating: z.coerce.number().int().min(1).max(5),
+}).strict();
+const publicReviewSubmitLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 5,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many review submissions. Please try again later.' },
+});
 
 function normalizeBody(body = {}) {
   const data = { ...body };
@@ -185,6 +197,14 @@ export function registerRoutes(app) {
     try {
       const reviews = await Review.find({ active: true }).sort({ sortOrder: 1, createdAt: -1 }).lean();
       res.json(reviews);
+    } catch (error) { next(error); }
+  });
+  app.post('/api/public/reviews', publicReviewSubmitLimiter, async (req, res, next) => {
+    try {
+      const parsed = publicReviewInputSchema.safeParse(req.body || {});
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid review data' });
+      await Review.create({ ...parsed.data, active: false, avatarStyle: 'neutral', sortOrder: 0 });
+      res.status(201).json({ message: 'Thank you. Your review was submitted for approval.' });
     } catch (error) { next(error); }
   });
   app.get('/api/categories/public', async (_req, res, next) => {

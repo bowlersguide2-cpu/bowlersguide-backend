@@ -119,9 +119,13 @@ test('admin reviews require a client name and public feed returns attributed act
   const originalDelete = Review.findByIdAndDelete;
   const secret = 'admin-route-test-secret';
   const reviewId = '0123456789abcdef01234567';
+  let lastCreatedReview;
   process.env.JWT_SECRET = secret;
   mongoose.connection.readyState = 1;
-  Review.create = async (data) => new Review(data).toObject();
+  Review.create = async (data) => {
+    lastCreatedReview = data;
+    return new Review(data).toObject();
+  };
   Review.findByIdAndUpdate = async (id, data) => ({ _id: id, ...data });
   Review.findByIdAndDelete = async (id) => ({ _id: id });
   Review.find = (filter) => ({
@@ -168,6 +172,23 @@ test('admin reviews require a client name and public feed returns attributed act
       body: JSON.stringify({ clientName: 'Jamie Customer', text: 'Invalid rating.', rating: 6 }),
     });
     assert.equal(invalidRatingResponse.status, 400);
+
+    const publicSubmitResponse = await fetch(`${baseUrl}/api/public/reviews`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clientName: 'Taylor Reviewer', text: 'Friendly and helpful service.', rating: 5 }),
+    });
+    assert.equal(publicSubmitResponse.status, 201);
+    assert.match((await publicSubmitResponse.json()).message, /submitted for approval/i);
+    assert.equal(lastCreatedReview.clientName, 'Taylor Reviewer');
+    assert.equal(lastCreatedReview.active, false);
+
+    const forgedPublishResponse = await fetch(`${baseUrl}/api/public/reviews`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clientName: 'Taylor Reviewer', text: 'Publish me directly.', rating: 5, active: true }),
+    });
+    assert.equal(forgedPublishResponse.status, 400);
 
     const publicResponse = await fetch(`${baseUrl}/api/public/reviews`);
     assert.equal(publicResponse.status, 200);
