@@ -25,6 +25,7 @@ import {
 
 const app = express();
 const isProduction = process.env.NODE_ENV === 'production';
+let lastMongoConnectionError = null;
 const allowedOrigins = [
   'https://bowlersx.vercel.app',
   ...(process.env.CORS_ORIGIN || '').split(',').map((origin) => origin.trim()).filter(Boolean),
@@ -46,13 +47,48 @@ const httpServer = http.createServer(app);
 const io = createOrderChatSocket(httpServer, { origin: allowedOrigins, methods: ['GET', 'POST'], credentials: true });
 app.set('io', io);
 
+function safeMongoErrorName(error) {
+  return String(error?.name || 'MongoConnectionError')
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 80) || 'MongoConnectionError';
+}
+
+function getMongoHealth() {
+  const uriConfigured = Boolean(process.env.MONGODB_URI?.trim());
+  const readyState = mongoose.connection.readyState;
+  const mongoStatus = readyState === 1
+    ? 'connected'
+    : !uriConfigured
+      ? 'missing_configuration'
+      : readyState === 2
+        ? 'connecting'
+        : readyState === 3
+          ? 'disconnecting'
+          : lastMongoConnectionError ? 'connection_failed' : 'disconnected';
+
+  return {
+    mongoDb: mongoStatus === 'connected',
+    mongoStatus,
+    mongoUriConfigured: uriConfigured,
+    ...(lastMongoConnectionError ? { mongoErrorName: lastMongoConnectionError } : {}),
+  };
+}
+
+mongoose.connection.on('connected', () => {
+  lastMongoConnectionError = null;
+  console.info('[MongoDB] Connection established.');
+});
+mongoose.connection.on('disconnected', () => {
+  console.warn('[MongoDB] Connection disconnected.');
+});
+
 app.get('/api/health', async (_req, res) => {
-  const mongoDb = mongoose.connection.readyState === 1;
+  const mongo = getMongoHealth();
   const r2 = await checkR2Connectivity();
-  const healthy = mongoDb && (!isProduction || r2.status === 'connected');
+  const healthy = mongo.mongoDb && (!isProduction || r2.status === 'connected');
   res.status(healthy ? 200 : 503).json({
     status: healthy ? 'ok' : 'degraded',
-    mongoDb,
+    ...mongo,
     r2: r2.status === 'connected',
     r2Status: r2.status,
     r2Configured: r2.configured,
@@ -252,20 +288,21 @@ async function start() {
   if (environmentIssues.length) {
     console.error(`Production environment is missing or invalid: ${environmentIssues.join(', ')}`);
   }
+  console.info(`[MongoDB] MONGODB_URI configured: ${Boolean(process.env.MONGODB_URI?.trim())}`);
   console.info('[R2] Environment variable presence:', JSON.stringify(getR2EnvironmentDiagnostics()));
 
   httpServer.listen(port, '0.0.0.0', () => console.log(`API server listening on port ${port}`));
 
-  if (!process.env.MONGODB_URI) {
-    console.warn('MongoDB Atlas is not configured. The site is running with demo product data.');
+  if (!process.env.MONGODB_URI?.trim()) {
+    console.warn('[MongoDB] MONGODB_URI is not configured; database operations are unavailable.');
     return;
   }
 
   try {
     await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 10000 });
-    console.log('Connected to MongoDB Atlas');
   } catch (error) {
-    console.error('MongoDB connection failed:', error.name);
+    lastMongoConnectionError = safeMongoErrorName(error);
+    console.error(`[MongoDB] Initial connection failed (${lastMongoConnectionError}); check the Atlas URI and network access.`);
     return;
   }
 
