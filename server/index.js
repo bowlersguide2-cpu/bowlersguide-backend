@@ -14,6 +14,7 @@ import {
 } from './storage.js';
 import { registerRoutes } from './routes.js';
 import { requireAdmin } from './auth.js';
+import { getPublicErrorResponse } from './errorResponse.js';
 import { createOrderChatToken, hashOrderChatToken, normalizeOrderChatMessage } from './orderChat.js';
 import { createOrderChatSocket } from './orderChatSocket.js';
 import {
@@ -287,12 +288,6 @@ app.delete('/api/products/:id', requireAdmin, async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-app.use((error, _req, res, _next) => {
-  console.error(error);
-  const status = error.name === 'ValidationError' ? 400 : 500;
-  res.status(status).json({ error: isProduction ? 'Internal server error' : error.message });
-});
-
 const port = Number(process.env.PORT || 3001);
 
 function validateProductionEnvironment() {
@@ -366,6 +361,12 @@ async function start() {
 }
 
 registerRoutes(app);
+
+app.use((error, _req, res, _next) => {
+  console.error(error);
+  const { status, message } = getPublicErrorResponse(error);
+  res.status(status).json({ error: status === 500 && !isProduction ? error.message : message });
+});
 
 start().catch((error) => {
   console.error('API startup failed:', error.message);

@@ -43,6 +43,52 @@ test('admin product status route returns the updated product', async () => {
     else process.env.JWT_SECRET = previousSecret;
   }
 });
+
+test('admin product creation chooses an unused slug for duplicate product names', async () => {
+  const previousSecret = process.env.JWT_SECRET;
+  const previousReadyState = mongoose.connection.readyState;
+  const originalExists = Product.exists;
+  const originalCreate = Product.create;
+  const secret = 'admin-route-test-secret';
+  let createdProduct;
+  process.env.JWT_SECRET = secret;
+  mongoose.connection.readyState = 1;
+  Product.exists = async ({ slug }) => slug === 'hammer';
+  Product.create = async (data) => {
+    createdProduct = data;
+    return { _id: '0123456789abcdef01234567', ...data };
+  };
+
+  const app = express();
+  app.use(express.json());
+  registerRoutes(app);
+  const server = app.listen(0, '127.0.0.1');
+
+  try {
+    await new Promise((resolve) => server.once('listening', resolve));
+    const token = jwt.sign({ role: 'admin', username: 'test-admin' }, secret);
+    const form = new FormData();
+    form.set('name', 'Hammer');
+    form.set('price', '25');
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/admin/products`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: form,
+    });
+
+    assert.equal(response.status, 201);
+    assert.equal(createdProduct.slug, 'hammer-2');
+    assert.equal((await response.json()).slug, 'hammer-2');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    Product.exists = originalExists;
+    Product.create = originalCreate;
+    mongoose.connection.readyState = previousReadyState;
+    if (previousSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = previousSecret;
+  }
+});
+
 test('admin API reports MongoDB as unavailable before querying data', async () => {
   const previousSecret = process.env.JWT_SECRET;
   const previousReadyState = mongoose.connection.readyState;

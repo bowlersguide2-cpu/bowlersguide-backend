@@ -11,7 +11,7 @@ import Review from './models/Review.js';
 import SiteSettings from './models/SiteSettings.js';
 import Visit from './models/Visit.js';
 import { requireAdmin } from './auth.js';
-import { isR2Configured, uploadToR2, deleteFromR2 } from './storage.js';
+import { uploadToR2, deleteFromR2 } from './storage.js';
 import { normalizeOrderChatMessage } from './orderChat.js';
 import { normalizeWeightPrices } from './productInput.js';
 import { z } from 'zod';
@@ -136,6 +136,19 @@ async function resolveNames(data) {
       : await Category.findOne({ name: data.subcategory }).lean();
     if (subcategory) data.subcategoryName = subcategory.name;
   }
+}
+
+async function getUniqueProductSlug(value, excludeId) {
+  const baseSlug = slugify(value) || 'product';
+  const filter = (slug) => ({
+    slug,
+    ...(excludeId ? { _id: { $ne: excludeId } } : {}),
+  });
+  if (!await Product.exists(filter(baseSlug))) return baseSlug;
+
+  let suffix = 2;
+  while (await Product.exists(filter(`${baseSlug}-${suffix}`))) suffix += 1;
+  return `${baseSlug}-${suffix}`;
 }
 
 export function registerRoutes(app) {
@@ -282,7 +295,7 @@ export function registerRoutes(app) {
       const validated = schema.safeParse(normalizeBody(req.body));
       if (!validated.success) return res.status(400).json({ error: validated.error.issues[0]?.message || 'Invalid product data' });
       const data = { ...normalizeBody(req.body), ...validated.data };
-      data.slug = data.slug || slugify(data.name);
+      data.slug = await getUniqueProductSlug(data.slug || data.name);
       await resolveNames(data);
       if (!data.stock) data.stock = 0;
       data.availability = data.stock === 0 ? 'out_of_stock' : data.availability || 'in_stock';
@@ -290,7 +303,6 @@ export function registerRoutes(app) {
       if (data.sale && data.compareAtPrice != null && data.compareAtPrice <= data.price) data.sale = false;
       const uploaded = [];
       for (let index = 0; index < (req.files || []).length; index++) {
-        if (!isR2Configured()) throw new Error('Cloudflare R2 is not configured');
         const image = await uploadToR2(req.files[index]);
         uploaded.push({ url: image.url, key: image.key, alt: data.name || '', position: index });
       }
@@ -308,7 +320,7 @@ export function registerRoutes(app) {
       const validated = productUpdateSchema.safeParse(normalizeBody(req.body));
       if (!validated.success) return res.status(400).json({ error: validated.error.issues[0]?.message || 'Invalid product data' });
       const data = { ...normalizeBody(req.body), ...validated.data };
-      if (data.name) data.slug = data.slug || slugify(data.name);
+      if (data.name || data.slug) data.slug = await getUniqueProductSlug(data.slug || data.name || existing.slug, req.params.id);
       if (data.stock !== undefined) {
         data.availability = data.stock === 0 ? 'out_of_stock' : data.availability || existing.availability;
         data.inStock = data.stock > 0;
@@ -324,7 +336,6 @@ export function registerRoutes(app) {
         for (const image of existing.images || []) if (image.key && !keptKeys.has(image.key)) await deleteFromR2(image.key);
       }
       for (let index = 0; index < (req.files || []).length; index++) {
-        if (!isR2Configured()) throw new Error('Cloudflare R2 is not configured');
         const image = await uploadToR2(req.files[index]);
         data.images = data.images || [];
         data.images.push({ url: image.url, key: image.key, alt: data.name || existing.name, position: data.images.length });

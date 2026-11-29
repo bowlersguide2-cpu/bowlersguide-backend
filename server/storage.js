@@ -54,7 +54,9 @@ export function isR2Configured() {
 function createClient() {
   const configuration = getR2ConfigurationStatus();
   if (!configuration.configured) {
-    throw new Error('Cloudflare R2 is not configured');
+    const error = new Error('Cloudflare R2 is not configured');
+    error.code = 'R2_NOT_CONFIGURED';
+    throw error;
   }
 
   if (!s3Client) {
@@ -104,11 +106,15 @@ export async function uploadToR2(file) {
 
   const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
   if (!allowedTypes.has(file.mimetype)) {
-    throw new Error('Only JPEG, PNG, WEBP, and GIF images are allowed');
+    const error = new Error('Only JPEG, PNG, WEBP, and GIF images are allowed');
+    error.code = 'INVALID_IMAGE_TYPE';
+    throw error;
   }
 
   if (file.size > 5 * 1024 * 1024) {
-    throw new Error('Image must be smaller than 5 MB');
+    const error = new Error('Image must be smaller than 5 MB');
+    error.code = 'IMAGE_TOO_LARGE';
+    throw error;
   }
 
   let body = file.buffer;
@@ -116,23 +122,36 @@ export async function uploadToR2(file) {
   let extension = path.extname(file.originalname).toLowerCase() || '.jpg';
 
   if (file.mimetype !== 'image/gif') {
-    body = await sharp(file.buffer)
-      .rotate()
-      .resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true })
-      .webp({ quality: 82 })
-      .toBuffer();
+    try {
+      body = await sharp(file.buffer)
+        .rotate()
+        .resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: 82 })
+        .toBuffer();
+    } catch (cause) {
+      const error = new Error('Image processing failed', { cause });
+      error.code = 'INVALID_IMAGE';
+      throw error;
+    }
     contentType = 'image/webp';
     extension = '.webp';
   }
 
   const key = `products/${crypto.randomUUID()}${extension}`;
 
-  await createClient().send(new PutObjectCommand({
-    Bucket: getR2Value('R2_BUCKET_NAME'),
-    Key: key,
-    Body: body,
-    ContentType: contentType,
-  }));
+  const client = createClient();
+  try {
+    await client.send(new PutObjectCommand({
+      Bucket: getR2Value('R2_BUCKET_NAME'),
+      Key: key,
+      Body: body,
+      ContentType: contentType,
+    }));
+  } catch (cause) {
+    const error = new Error('Cloudflare R2 rejected or failed to store the image', { cause });
+    error.code = 'R2_UPLOAD_FAILED';
+    throw error;
+  }
 
   const publicUrl = getR2Value('R2_PUBLIC_URL').replace(/\/+$/, '');
   return { key, url: publicUrl ? `${publicUrl}/${key}` : key };
