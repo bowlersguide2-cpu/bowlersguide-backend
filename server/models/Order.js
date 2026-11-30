@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { PAYMENT_METHOD_VALUES } from '../paymentMethods.js';
 
 const orderSchema = new mongoose.Schema({
   customer: { type: String, required: true, trim: true },
@@ -8,7 +9,7 @@ const orderSchema = new mongoose.Schema({
     firstName: String, lastName: String, company: String, address: String,
     apartment: String, city: String, state: String, zip: String, country: String,
   },
-  paymentMethod: { type: String, enum: ['manual', 'card', 'paypal', 'cashapp', 'chime', 'zelle'], default: 'manual' },
+  paymentMethod: { type: String, enum: PAYMENT_METHOD_VALUES, default: 'manual' },
   items: [{
     product: { type: mongoose.Schema.Types.ObjectId, ref: 'Product' },
     name: String,

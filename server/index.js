@@ -15,6 +15,7 @@ import {
 import { registerRoutes } from './routes.js';
 import { requireAdmin } from './auth.js';
 import { getPublicErrorResponse } from './errorResponse.js';
+import { normalizePaymentMethod } from './paymentMethods.js';
 import { createOrderChatToken, hashOrderChatToken, normalizeOrderChatMessage } from './orderChat.js';
 import { createOrderChatSocket } from './orderChatSocket.js';
 import {
@@ -147,12 +148,6 @@ app.get('/api/orders', requireAdmin, async (_req, res, next) => {
     res.json(await Order.find().sort({ createdAt: -1 }).limit(20).lean());
   } catch (error) { next(error); }
 });
-
-function normalizePaymentMethod(value) {
-  const allowed = ['manual', 'card', 'paypal', 'cashapp', 'chime', 'zelle'];
-  const v = String(value || 'manual').toLowerCase().trim();
-  return allowed.includes(v) ? v : 'manual';
-}
 
 app.post('/api/orders', async (req, res, next) => {
   try {
